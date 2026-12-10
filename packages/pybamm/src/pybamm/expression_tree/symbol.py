@@ -3,6 +3,7 @@
 #
 from __future__ import annotations
 
+import math
 import numbers
 from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Self, cast
@@ -27,6 +28,9 @@ if TYPE_CHECKING:  # pragma: no cover
     )
 
 DOMAIN_LEVELS = ["primary", "secondary", "tertiary", "quaternary"]
+_FAST_NUMBER_TYPES = (int, float, complex, np.number)
+_NUMBER_TYPES = (*_FAST_NUMBER_TYPES, numbers.Number)
+_SCALAR_RESULT_TYPES = (*_FAST_NUMBER_TYPES, np.bool_, numbers.Number)
 
 
 def _immutable(self, *args, **kwargs):
@@ -253,16 +257,18 @@ def evaluate_for_shape_using_domain(domains: dict[str, list[str] | str], typ="ve
 def is_constant(symbol: Symbol):
     if isinstance(symbol, Symbol):
         return symbol.is_constant()
-    return isinstance(symbol, numbers.Number)
+    return isinstance(symbol, _NUMBER_TYPES)
 
 
 def is_scalar_x(expr: Symbol, x: int):
     """
     Utility function to test if an expression evaluates to a constant scalar value
     """
+    if type(expr) is pybamm.Scalar:
+        return expr.value == x
     if is_constant(expr):
         result = expr.evaluate_ignoring_errors(t=None)
-        return isinstance(result, numbers.Number) and result == x
+        return isinstance(result, _NUMBER_TYPES) and result == x
     else:
         return False
 
@@ -292,23 +298,23 @@ def is_matrix_x(expr: Symbol, x: int):
     """
     Utility function to test if an expression evaluates to a constant matrix value
     """
+    if type(expr) is pybamm.Scalar:
+        return False
     if isinstance(expr, pybamm.Broadcast):
         return is_scalar_x(expr.child, x) or is_matrix_x(expr.child, x)
 
     if is_constant(expr):
         result = expr.evaluate_ignoring_errors(t=None)
-        return (
-            issparse(result)
-            and (
-                (x == 0 and np.prod(len(result.__dict__["data"])) == 0)
-                or (
-                    len(result.__dict__["data"]) == np.prod(result.shape)
-                    and np.all(result.__dict__["data"] == x)
-                )
+        if isinstance(result, np.ndarray):
+            return bool(np.all(result == x))
+        if result is None or isinstance(result, _FAST_NUMBER_TYPES):
+            return False
+        if issparse(result):
+            data = result.__dict__["data"]
+            return (x == 0 and len(data) == 0) or (
+                len(data) == math.prod(result.shape) and bool(np.all(data == x))
             )
-        ) or (isinstance(result, np.ndarray) and np.all(result == x))
-    else:
-        return False
+    return False
 
 
 def is_matrix_zero(expr: Symbol):
@@ -353,22 +359,21 @@ def simplify_if_constant(symbol: pybamm.Symbol):
     if symbol.is_constant():
         result = symbol.evaluate_ignoring_errors()
         if result is not None:
-            if (
-                isinstance(result, numbers.Number)
-                or (isinstance(result, np.ndarray) and result.ndim == 0)
-                or isinstance(result, np.bool_)
-            ):
-                # type-narrow for Scalar
-                new_result = cast(float, result)
-                return pybamm.Scalar(new_result)
-            elif isinstance(result, np.ndarray) or issparse(result):
+            if isinstance(result, np.ndarray):
+                if result.ndim == 0:
+                    return pybamm.Scalar(cast(float, result))
                 if result.ndim == 1 or result.shape[1] == 1:
                     return pybamm.Vector(result, domains=symbol._domains)
-                else:
-                    # Turn matrix of zeros into sparse matrix
-                    if isinstance(result, np.ndarray) and np.all(result == 0):
-                        result = csr_matrix(result)
-                    return pybamm.Matrix(result, domains=symbol._domains)
+                if np.all(result == 0):
+                    result = csr_matrix(result)
+                return pybamm.Matrix(result, domains=symbol._domains)
+            if isinstance(result, _SCALAR_RESULT_TYPES):
+                new_result = cast(float, result)
+                return pybamm.Scalar(new_result)
+            if issparse(result):
+                if result.ndim == 1 or result.shape[1] == 1:
+                    return pybamm.Vector(result, domains=symbol._domains)
+                return pybamm.Matrix(result, domains=symbol._domains)
 
     return symbol
 
@@ -885,12 +890,15 @@ class Symbol:
         return self._reference
 
     def __eq__(self, other):
-        if isinstance(other, numbers.Number):
-            return self == pybamm.Scalar(other)
-        elif isinstance(other, self.__class__):
+        if other is self:
+            return True
+        if isinstance(other, self.__class__):
             return self.id == other.id
-        else:
+        if isinstance(other, Symbol):
             return False
+        if isinstance(other, _NUMBER_TYPES):
+            return self == pybamm.Scalar(other)
+        return False
 
     __hash__ = id.fget
 
@@ -1625,10 +1633,11 @@ class Symbol:
             evaluated_self = self.evaluate(0, y, y, inputs="shape test")
 
         # Return shape of evaluated object
-        if isinstance(evaluated_self, numbers.Number):
-            return ()
-        else:
+        if isinstance(evaluated_self, np.ndarray):
             return evaluated_self.shape
+        if isinstance(evaluated_self, _NUMBER_TYPES):
+            return ()
+        return evaluated_self.shape
 
     @property
     def size_for_testing(self):
@@ -1643,10 +1652,11 @@ class Symbol:
         instead given an arbitrary domain-dependent shape.
         """
         evaluated_self = self.evaluate_for_shape()
-        if isinstance(evaluated_self, numbers.Number):
-            return ()
-        else:
+        if isinstance(evaluated_self, np.ndarray):
             return evaluated_self.shape
+        if isinstance(evaluated_self, _NUMBER_TYPES):
+            return ()
+        return evaluated_self.shape
 
     @property
     def ndim_for_testing(self):

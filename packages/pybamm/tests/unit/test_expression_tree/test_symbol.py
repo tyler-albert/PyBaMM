@@ -772,6 +772,19 @@ class TestIsZero:
         assert pybamm.is_matrix_zero(a)
         assert not pybamm.is_matrix_zero(b)
         assert not pybamm.is_matrix_zero(c)
+        assert pybamm.is_matrix_one(b)
+        assert not pybamm.is_matrix_zero(pybamm.Scalar(0))
+        assert not pybamm.is_matrix_one(pybamm.Scalar(1))
+
+    def test_eq_with_non_builtin_numbers(self):
+        from fractions import Fraction
+
+        s = pybamm.Scalar(0.5)
+        same = s
+        assert s == Fraction(1, 2)
+        assert s != Fraction(1, 3)
+        assert s == same
+        assert s != pybamm.Variable("x")
 
     def test_bool(self):
         a = pybamm.Symbol("a")
