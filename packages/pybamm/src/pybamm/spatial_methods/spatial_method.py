@@ -1,5 +1,5 @@
 import numpy as np
-from scipy.sparse import coo_matrix, csr_matrix, eye, kron, vstack
+from scipy.sparse import coo_matrix, csr_matrix, eye, issparse, vstack
 
 import pybamm
 from pybamm.expression_tree.operations.serialise import Serialise
@@ -68,7 +68,60 @@ class SpatialMethod:
             The block-diagonal matrix, of shape ``(repeats * m, repeats * n)`` for an
             ``(m, n)`` block. It is in CSR format so that its rows can be sliced.
         """
-        return csr_matrix(kron(eye(repeats, dtype=np.float64), block))
+        if issparse(block):
+            out_dtype = np.result_type(np.float64, block.dtype)
+            csr = block.tocsr()
+            if csr.dtype != out_dtype:
+                csr = csr.astype(out_dtype)
+        else:
+            arr = np.asarray(block)
+            out_dtype = np.result_type(np.float64, arr.dtype)
+            csr = csr_matrix(arr, dtype=out_dtype)
+
+        if repeats == 0:
+            return csr_matrix((0, 0), dtype=np.float64)
+
+        if not csr.has_canonical_format:
+            if csr is block:
+                csr = csr.copy()
+            csr.sum_duplicates()
+
+        m, n = csr.shape
+        if repeats == 1:
+            return csr.copy() if csr is block else csr
+
+        nnz = csr.nnz
+        total_rows = repeats * m
+        total_cols = repeats * n
+        if nnz == 0:
+            return csr_matrix((total_rows, total_cols), dtype=out_dtype)
+
+        total_nnz = repeats * nnz
+        i32_max = np.iinfo(np.int32).max
+        idx_dtype = (
+            np.int64
+            if (total_rows > i32_max or total_cols > i32_max or total_nnz > i32_max)
+            else np.int32
+        )
+
+        data = np.tile(csr.data, repeats)
+        col_offsets = np.arange(repeats, dtype=idx_dtype) * n
+        indices = (
+            csr.indices.astype(idx_dtype, copy=False)[None, :] + col_offsets[:, None]
+        ).ravel()
+        indptr = np.empty(total_rows + 1, dtype=idx_dtype)
+        indptr[0] = 0
+        row_offsets = np.arange(repeats, dtype=idx_dtype) * nnz
+        indptr[1:] = (
+            csr.indptr[1:].astype(idx_dtype, copy=False)[None, :] + row_offsets[:, None]
+        ).ravel()
+
+        out = csr_matrix(
+            (data, indices, indptr), shape=(total_rows, total_cols), copy=False
+        )
+        out.has_sorted_indices = True
+        out.has_canonical_format = True
+        return out
 
     @property
     def mesh(self):
