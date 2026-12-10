@@ -2581,6 +2581,25 @@ class TestSolutionSolverStatistics:
         with pytest.raises(TypeError):
             pybamm.SolverStatistics() + 1
 
+    def test_statistics_add_covers_all_fields(self):
+        from dataclasses import fields
+
+        all_fields = fields(pybamm.SolverStatistics)
+        first = pybamm.SolverStatistics(
+            **{f.name: i + 1 for i, f in enumerate(all_fields)}
+        )
+        second = pybamm.SolverStatistics(
+            **{f.name: 10 * (i + 1) for i, f in enumerate(all_fields)}
+        )
+        expected = pybamm.SolverStatistics(
+            **{f.name: 11 * (i + 1) for i, f in enumerate(all_fields)}
+        )
+        assert first + second == expected
+        combined = pybamm.Solution.from_sub_solutions(
+            [self._solution(0, first), self._solution(1, second)]
+        )
+        assert combined.solver_statistics == expected
+
     def test_a_new_solution_has_no_statistics(self):
         t = np.linspace(0, 1)
         solution = pybamm.Solution(t, np.tile(t, (2, 1)), pybamm.BaseModel(), {})

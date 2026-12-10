@@ -12,7 +12,7 @@ import numbers
 import os
 import pickle
 import warnings
-from dataclasses import astuple, dataclass, fields
+from dataclasses import dataclass, fields
 from itertools import chain
 
 import casadi
@@ -242,7 +242,26 @@ class SolverStatistics:
         if not isinstance(other, SolverStatistics):
             return NotImplemented
         return SolverStatistics(
-            *(a + b for a, b in zip(astuple(self), astuple(other), strict=True))
+            self.number_of_steps + other.number_of_steps,
+            self.number_of_linear_solver_setups + other.number_of_linear_solver_setups,
+            self.number_of_nonlinear_solver_iterations
+            + other.number_of_nonlinear_solver_iterations,
+            self.number_of_nonlinear_solver_fails
+            + other.number_of_nonlinear_solver_fails,
+            self.number_of_error_test_failures + other.number_of_error_test_failures,
+            self.number_of_linear_solver_setups_from_checkpoint
+            + other.number_of_linear_solver_setups_from_checkpoint,
+            self.number_of_linear_solver_setups_from_first_convergence_fail
+            + other.number_of_linear_solver_setups_from_first_convergence_fail,
+            self.number_of_linear_solver_setups_from_second_convergence_fail
+            + other.number_of_linear_solver_setups_from_second_convergence_fail,
+            self.number_of_linear_solver_setups_from_error_test_fail
+            + other.number_of_linear_solver_setups_from_error_test_fail,
+            self.number_of_linear_solver_setups_from_step_success
+            + other.number_of_linear_solver_setups_from_step_success,
+            self.problem_setup_time_secs + other.problem_setup_time_secs,
+            self.ic_time_secs + other.ic_time_secs,
+            self.solver_setup_time_secs + other.solver_setup_time_secs,
         )
 
     def __setstate__(self, state: list) -> None:
@@ -272,7 +291,29 @@ def _sum_solver_statistics(solutions) -> SolverStatistics | None:
     statistics = [solution.solver_statistics for solution in solutions]
     if any(stats is None for stats in statistics):
         return None
-    return sum(statistics[1:], statistics[0])
+    if len(statistics) == 1:
+        return statistics[0]
+    return SolverStatistics(
+        sum(s.number_of_steps for s in statistics),
+        sum(s.number_of_linear_solver_setups for s in statistics),
+        sum(s.number_of_nonlinear_solver_iterations for s in statistics),
+        sum(s.number_of_nonlinear_solver_fails for s in statistics),
+        sum(s.number_of_error_test_failures for s in statistics),
+        sum(s.number_of_linear_solver_setups_from_checkpoint for s in statistics),
+        sum(
+            s.number_of_linear_solver_setups_from_first_convergence_fail
+            for s in statistics
+        ),
+        sum(
+            s.number_of_linear_solver_setups_from_second_convergence_fail
+            for s in statistics
+        ),
+        sum(s.number_of_linear_solver_setups_from_error_test_fail for s in statistics),
+        sum(s.number_of_linear_solver_setups_from_step_success for s in statistics),
+        sum(s.problem_setup_time_secs for s in statistics),
+        sum(s.ic_time_secs for s in statistics),
+        sum(s.solver_setup_time_secs for s in statistics),
+    )
 
 
 class SolutionBase:
