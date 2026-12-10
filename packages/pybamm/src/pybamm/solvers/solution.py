@@ -12,8 +12,9 @@ import numbers
 import os
 import pickle
 import warnings
-from dataclasses import astuple, dataclass, fields
+from dataclasses import dataclass, fields
 from itertools import chain
+from operator import add, attrgetter
 
 import casadi
 import numpy as np
@@ -242,7 +243,7 @@ class SolverStatistics:
         if not isinstance(other, SolverStatistics):
             return NotImplemented
         return SolverStatistics(
-            *(a + b for a, b in zip(astuple(self), astuple(other), strict=True))
+            *map(add, _SOLVER_STATISTICS_VALUES(self), _SOLVER_STATISTICS_VALUES(other))
         )
 
     def __setstate__(self, state: list) -> None:
@@ -251,6 +252,11 @@ class SolverStatistics:
             value = state[index] if index < len(state) else field.default
             object.__setattr__(self, field.name, value)
 
+
+# Read fields in C without dataclasses.astuple's recursive deepcopy
+_SOLVER_STATISTICS_VALUES = attrgetter(
+    *(field.name for field in fields(SolverStatistics))
+)
 
 # Shared by every first and last state, which do no solver work
 _NO_SOLVER_STATISTICS = SolverStatistics()
@@ -272,7 +278,12 @@ def _sum_solver_statistics(solutions) -> SolverStatistics | None:
     statistics = [solution.solver_statistics for solution in solutions]
     if any(stats is None for stats in statistics):
         return None
-    return sum(statistics[1:], statistics[0])
+    if len(statistics) == 1:
+        return statistics[0]
+    # Sum per field in one pass to avoid intermediate SolverStatistics allocations
+    return SolverStatistics(
+        *map(sum, zip(*map(_SOLVER_STATISTICS_VALUES, statistics), strict=True))
+    )
 
 
 class SolutionBase:
